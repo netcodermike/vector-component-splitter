@@ -7,7 +7,7 @@ try
     Console.WriteLine(JsonSerializer.Serialize(Analyze(data.RootElement)));
     return 0;
 }
-catch (Exception error) when (error is IOException or JsonException or FormatException
+catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or FormatException
                                or ArgumentException or InvalidOperationException
                                or KeyNotFoundException or OverflowException)
 {
@@ -15,11 +15,41 @@ catch (Exception error) when (error is IOException or JsonException or FormatExc
     return 2;
 }
 
-static object Analyze(JsonElement input) {
- var vector=input.GetProperty("vector").EnumerateArray().Select(x=>x.GetDouble()).ToArray();var direction=input.GetProperty("direction").EnumerateArray().Select(x=>x.GetDouble()).ToArray();
- if(vector.Length==0||vector.Length!=direction.Length||vector.Concat(direction).Any(x=>!double.IsFinite(x)))throw new ArgumentException("Use matching finite vectors");
- var largest=direction.Max(x=>Math.Abs(x));if(largest==0)throw new ArgumentException("Direction must be nonzero");
- var unit=direction.Select(x=>x/largest).ToArray();var norm=Math.Sqrt(unit.Sum(x=>x*x));unit=unit.Select(x=>x/norm).ToArray();var projection=vector.Select((x,i)=>x*unit[i]).Sum();
- var parallel=unit.Select(x=>x*projection).ToArray();var perpendicular=vector.Select((x,i)=>x-parallel[i]).ToArray();if(parallel.Concat(perpendicular).Any(x=>!double.IsFinite(x)))throw new ArgumentException("Calculation exceeds numeric range");
- return new{parallel=parallel.Select(x=>Math.Round(x,8)),perpendicular=perpendicular.Select(x=>Math.Round(x,8)),componentDot=Math.Round(parallel.Select((x,i)=>x*perpendicular[i]).Sum(),8)};
+static object Analyze(JsonElement input)
+{
+    var vector = input.GetProperty("vector").EnumerateArray().Select(value => value.GetDouble()).ToArray();
+    var direction = input.GetProperty("direction").EnumerateArray().Select(value => value.GetDouble()).ToArray();
+    if (vector.Length == 0 || vector.Length != direction.Length ||
+        vector.Concat(direction).Any(value => !double.IsFinite(value)))
+        throw new ArgumentException("Use matching finite vectors");
+    double directionScale = direction.Max(Math.Abs);
+    if (directionScale == 0) throw new ArgumentException("Direction must be nonzero");
+    double vectorScale = vector.Max(Math.Abs);
+    double scale = vectorScale == 0 ? 1 : vectorScale;
+    var scaledVector = vector.Select(value => value / scale).ToArray();
+    var scaledDirection = direction.Select(value => value / directionScale).ToArray();
+    double directionSquared = scaledDirection.Sum(value => value * value);
+    double dot = scaledVector.Zip(scaledDirection, (left, right) => left * right).Sum();
+    double coefficient = dot / directionSquared;
+    var scaledParallel = scaledDirection.Select(value => value * coefficient).ToArray();
+    var scaledPerpendicular = scaledVector.Zip(scaledParallel, (value, projection) => value - projection).ToArray();
+    var parallel = scaledParallel.Select(value => Math.Round(value * scale, 8)).ToArray();
+    var perpendicular = scaledPerpendicular.Select(value => Math.Round(value * scale, 8)).ToArray();
+    if (parallel.Concat(perpendicular).Any(value => !double.IsFinite(value)))
+        throw new ArgumentException("Calculation exceeds numeric range");
+    double normalizedDot = scaledParallel.Zip(scaledPerpendicular, (left, right) => left * right).Sum();
+    double unroundedDot = normalizedDot * scale * scale;
+    double? componentDot = double.IsFinite(unroundedDot) ? Math.Round(unroundedDot, 8) : null;
+    if (input.TryGetProperty("includeMetrics", out var metrics) && metrics.GetBoolean())
+    {
+        double vectorSquared = scaledVector.Sum(value => value * value);
+        double? angleDegrees = vectorScale == 0 ? null :
+            Math.Acos(Math.Clamp(dot / Math.Sqrt(vectorSquared * directionSquared), -1, 1)) * 180 / Math.PI;
+        double parallelSquared = scaledParallel.Sum(value => value * value);
+        double perpendicularSquared = scaledPerpendicular.Sum(value => value * value);
+        double normProduct = Math.Sqrt(parallelSquared) * Math.Sqrt(perpendicularSquared);
+        double relativeOrthogonalityError = normProduct == 0 ? 0 : Math.Abs(normalizedDot) / normProduct;
+        return new { parallel, perpendicular, componentDot, angleDegrees, relativeOrthogonalityError };
+    }
+    return new { parallel, perpendicular, componentDot };
 }

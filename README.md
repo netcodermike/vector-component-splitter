@@ -17,6 +17,8 @@ Replace `sample.json` with a JSON file following the same structure. The app pri
 
 Supply equally sized finite arrays with at least one value. The direction must be nonzero. The output uses an orthogonal Euclidean projection and includes a dot-product check of the two components.
 
+Set optional `includeMetrics` to `true` for the angle to the direction in degrees and the dimensionless `relativeOrthogonalityError`. A zero vector has no angle. An unrepresentable component dot product is returned as `null`.
+
 ## Verify
 
-Run `python check.py` with Python 3.11 or newer after the build step when applicable. The check verifies the bundled scenario and confirms that an invalid input returns an error.
+Run `python check.py` with Python 3.11 or newer after the build step when applicable. The check verifies the bundled scenario and covers valid and invalid inputs and the optional report fields.
